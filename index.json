@@ -315,7 +315,7 @@
       "name": "STRM助手",
       "description": "优先恢复本地 mediainfo.json/NFO 媒体信息，缺信息时远程提取，并支持 STRM 缩略图。",
       "category": "MEDIA",
-      "version": "0.2.9",
+      "version": "0.3.0",
       "runtime": "process",
       "providerKey": null,
       "aliases": [],
@@ -328,14 +328,14 @@
         {
           "platform": "linux",
           "arch": "aarch64",
-          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.strm-media-info/org.flux.strm-media-info-0.2.9-linux-aarch64.zip",
-          "sha256": "f09735c2bb2df22f8b956545be5ad1d443093da896182d6e9f08ed1dd9df9fee"
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.strm-media-info/org.flux.strm-media-info-0.3.0-linux-aarch64.zip",
+          "sha256": "c0b0fda66882cf7866da886644dddc8fb879728afa7a22fda0ac4551d7362ae0"
         },
         {
           "platform": "linux",
           "arch": "x86_64",
-          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.strm-media-info/org.flux.strm-media-info-0.2.9-linux-x86_64.zip",
-          "sha256": "40dc913abddfdfb95c5e6744e3d43e46de696f87a28b358c9f5caf3dc0803ef2"
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.strm-media-info/org.flux.strm-media-info-0.3.0-linux-x86_64.zip",
+          "sha256": "b64a00ed611936e1951631e7ee3912dfb1016a0c4897e36a02db7849cd20b237"
         }
       ]
     },
