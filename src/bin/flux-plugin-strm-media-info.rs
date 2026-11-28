@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    time::Duration,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use fluxd::application::{
@@ -19,7 +23,7 @@ use tokio::{
 };
 
 const PLUGIN_ID: &str = "org.flux.strm-media-info";
-const PLUGIN_NAME: &str = "strm媒体信息提取";
+const PLUGIN_NAME: &str = "STRM助手";
 const FFPROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -214,41 +218,51 @@ fn parse_emby_bundle(bundle: &Value) -> Result<MediaProbeResult, PluginRpcError>
     if values.len() > 128 {
         return Err(invalid_restore("media streams are too large"));
     }
-    let streams = values
-        .iter()
-        .enumerate()
-        .map(|(ordinal, value)| {
-            let stream = value
-                .as_object()
-                .ok_or_else(|| invalid_restore("media stream is invalid"))?;
-            let stream_type = match stream
-                .get("Type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_ascii_uppercase()
-                .as_str()
-            {
-                "VIDEO" => StreamType::Video,
-                "AUDIO" => StreamType::Audio,
-                "SUBTITLE" => StreamType::Subtitle,
-                _ => return Err(invalid_restore("media stream type is invalid")),
-            };
-            let stream_index = stream
-                .get("Index")
-                .and_then(Value::as_i64)
-                .unwrap_or(ordinal as i64);
-            Ok(fluxd::application::probe::MediaStreamResult {
-                stream_index,
-                stream_type,
-                codec: string_field(stream, "Codec"),
-                language: string_field(stream, "Language"),
-                title: string_field(stream, "DisplayTitle"),
-                is_default: bool_field(stream, "IsDefault"),
-                is_forced: bool_field(stream, "IsForced"),
-                details: emby_stream_details(stream),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut streams = Vec::with_capacity(values.len());
+    let mut indexes = HashSet::new();
+    for (ordinal, value) in values.iter().enumerate() {
+        let stream = value
+            .as_object()
+            .ok_or_else(|| invalid_restore("media stream is invalid"))?;
+        let Some(stream_type) = (match stream
+            .get("Type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+            .as_str()
+        {
+            "VIDEO" => Some(StreamType::Video),
+            "AUDIO" => Some(StreamType::Audio),
+            "SUBTITLE" => Some(StreamType::Subtitle),
+            _ => None,
+        }) else {
+            // Emby sidecars can contain font attachments and embedded cover images.
+            // They are not playable streams and must not reject the whole sidecar.
+            continue;
+        };
+        let stream_index = stream
+            .get("Index")
+            .and_then(Value::as_i64)
+            .unwrap_or(ordinal as i64);
+        if !indexes.insert(stream_index) {
+            return Err(invalid_restore("media stream indexes are duplicated"));
+        }
+        streams.push(fluxd::application::probe::MediaStreamResult {
+            stream_index,
+            stream_type,
+            codec: string_field(stream, "Codec"),
+            language: string_field(stream, "Language"),
+            title: string_field(stream, "DisplayTitle"),
+            is_default: bool_field(stream, "IsDefault"),
+            is_forced: bool_field(stream, "IsForced"),
+            details: emby_stream_details(stream),
+        });
+    }
+    if streams.is_empty() {
+        return Err(invalid_restore(
+            "media streams have no supported video, audio or subtitle stream",
+        ));
+    }
     Ok(MediaProbeResult {
         container: string_field(source, "Container"),
         source_size: integer_field(source, "Size"),
@@ -485,14 +499,24 @@ async fn run_ffprobe(url: &str) -> Result<MediaProbeResult, PluginRpcError> {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| process_error())?;
-    let mut stdout = child.stdout.take().ok_or_else(process_error)?;
-    let mut stderr = child.stderr.take().ok_or_else(process_error)?;
+        .map_err(|_| probe_runtime_error())?;
+    let mut stdout = child.stdout.take().ok_or_else(probe_runtime_error)?;
+    let mut stderr = child.stderr.take().ok_or_else(probe_runtime_error)?;
     let output = timeout(FFPROBE_TIMEOUT, async {
         let (stdout_read, stderr_read, status) = tokio::try_join!(
-            read_limited(&mut stdout, MAX_OUTPUT_BYTES, process_error, output_error),
-            read_limited(&mut stderr, MAX_ERROR_BYTES, process_error, output_error),
-            async { child.wait().await.map_err(|_| process_error()) },
+            read_limited(
+                &mut stdout,
+                MAX_OUTPUT_BYTES,
+                probe_runtime_error,
+                output_error
+            ),
+            read_limited(
+                &mut stderr,
+                MAX_ERROR_BYTES,
+                probe_runtime_error,
+                output_error
+            ),
+            async { child.wait().await.map_err(|_| probe_runtime_error()) },
         )?;
         Ok::<_, PluginRpcError>((status, stdout_read, stderr_read))
     })
@@ -521,24 +545,24 @@ async fn run_ffprobe_duration(url: &str) -> Result<i64, PluginRpcError> {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| duration_process_error())?;
-    let mut stdout = child.stdout.take().ok_or_else(duration_process_error)?;
-    let mut stderr = child.stderr.take().ok_or_else(duration_process_error)?;
+        .map_err(|_| duration_runtime_error())?;
+    let mut stdout = child.stdout.take().ok_or_else(duration_runtime_error)?;
+    let mut stderr = child.stderr.take().ok_or_else(duration_runtime_error)?;
     let output = timeout(FFPROBE_TIMEOUT, async {
         let (stdout_read, stderr_read, status) = tokio::try_join!(
             read_limited(
                 &mut stdout,
                 64 * 1024,
-                duration_process_error,
+                duration_runtime_error,
                 duration_output_error,
             ),
             read_limited(
                 &mut stderr,
                 MAX_ERROR_BYTES,
-                duration_process_error,
+                duration_runtime_error,
                 duration_output_error,
             ),
-            async { child.wait().await.map_err(|_| duration_process_error()) },
+            async { child.wait().await.map_err(|_| duration_runtime_error()) },
         )?;
         Ok::<_, PluginRpcError>((status, stdout_read, stderr_read))
     })
@@ -577,24 +601,24 @@ async fn run_ffmpeg_thumbnail(url: &str, timestamp: &str) -> Result<Vec<u8>, Plu
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| thumbnail_process_error())?;
-    let mut stdout = child.stdout.take().ok_or_else(thumbnail_process_error)?;
-    let mut stderr = child.stderr.take().ok_or_else(thumbnail_process_error)?;
+        .map_err(|_| thumbnail_runtime_error())?;
+    let mut stdout = child.stdout.take().ok_or_else(thumbnail_runtime_error)?;
+    let mut stderr = child.stderr.take().ok_or_else(thumbnail_runtime_error)?;
     let output = timeout(FFMPEG_TIMEOUT, async {
         let (stdout_read, stderr_read, status) = tokio::try_join!(
             read_limited(
                 &mut stdout,
                 MAX_THUMBNAIL_BYTES,
-                thumbnail_process_error,
+                thumbnail_runtime_error,
                 thumbnail_size_error,
             ),
             read_limited(
                 &mut stderr,
                 MAX_ERROR_BYTES,
-                thumbnail_process_error,
+                thumbnail_runtime_error,
                 thumbnail_size_error,
             ),
-            async { child.wait().await.map_err(|_| thumbnail_process_error()) },
+            async { child.wait().await.map_err(|_| thumbnail_runtime_error()) },
         )?;
         Ok::<_, PluginRpcError>((status, stdout_read, stderr_read))
     })
@@ -649,10 +673,25 @@ fn classify_failure(stderr: &[u8], fallback: fn() -> PluginRpcError) -> PluginRp
             "MEDIA_PROBE_HTTP_404",
             "media source was not found (HTTP 404)",
         )
+    } else if text.contains("http error 416")
+        || text.contains("returned 416")
+        || text.contains("status code 416")
+        || text.contains("invalidrange")
+        || text.contains("range cannot be satisfied")
+    {
+        (
+            "MEDIA_PROBE_HTTP_416",
+            "media source cannot satisfy the requested byte range (HTTP 416)",
+        )
     } else if text.contains("429") || text.contains("too many requests") {
         (
             "MEDIA_PROBE_HTTP_429",
             "media source is rate limiting requests (HTTP 429)",
+        )
+    } else if text.contains("4xx client error") {
+        (
+            "MEDIA_PROBE_HTTP_CLIENT_ERROR",
+            "media source rejected the request (non-retryable HTTP 4xx error)",
         )
     } else if text.contains("protocol not found") || text.contains("unknown url scheme") {
         (
@@ -711,10 +750,24 @@ fn process_error() -> PluginRpcError {
     }
 }
 
+fn probe_runtime_error() -> PluginRpcError {
+    PluginRpcError {
+        code: "MEDIA_PROBE_RUNTIME_FAILED".to_owned(),
+        message: "ffprobe could not be started or controlled".to_owned(),
+    }
+}
+
 fn duration_process_error() -> PluginRpcError {
     PluginRpcError {
         code: "MEDIA_PROBE_DURATION_FAILED".to_owned(),
         message: "ffprobe could not read media duration".to_owned(),
+    }
+}
+
+fn duration_runtime_error() -> PluginRpcError {
+    PluginRpcError {
+        code: "MEDIA_PROBE_DURATION_RUNTIME_FAILED".to_owned(),
+        message: "ffprobe duration process could not be started or controlled".to_owned(),
     }
 }
 
@@ -729,6 +782,13 @@ fn thumbnail_process_error() -> PluginRpcError {
     PluginRpcError {
         code: "MEDIA_THUMBNAIL_PROCESS_FAILED".to_owned(),
         message: "ffmpeg could not create a thumbnail".to_owned(),
+    }
+}
+
+fn thumbnail_runtime_error() -> PluginRpcError {
+    PluginRpcError {
+        code: "MEDIA_THUMBNAIL_RUNTIME_FAILED".to_owned(),
+        message: "ffmpeg thumbnail process could not be started or controlled".to_owned(),
     }
 }
 
@@ -835,7 +895,10 @@ fn map_probe_error(error: ProbeError) -> PluginRpcError {
         ProbeError::OutputTooLarge => "MEDIA_PROBE_OUTPUT_TOO_LARGE",
         ProbeError::InvalidOutput(_) => "MEDIA_PROBE_INVALID_OUTPUT",
         ProbeError::Timeout => "MEDIA_PROBE_TIMEOUT",
-        ProbeError::Io(_) | ProbeError::Exit { .. } => "MEDIA_PROBE_PROCESS_FAILED",
+        ProbeError::Io(_) => "MEDIA_PROBE_RUNTIME_FAILED",
+        ProbeError::Exit { stderr, .. } => {
+            return classify_failure(stderr.as_bytes(), process_error);
+        }
     };
     PluginRpcError {
         code: code.to_owned(),
@@ -843,6 +906,7 @@ fn map_probe_error(error: ProbeError) -> PluginRpcError {
             "MEDIA_PROBE_OUTPUT_TOO_LARGE" => "media probe output is too large",
             "MEDIA_PROBE_INVALID_OUTPUT" => "ffprobe returned invalid media information",
             "MEDIA_PROBE_TIMEOUT" => "media probe timed out",
+            "MEDIA_PROBE_RUNTIME_FAILED" => "ffprobe could not be started or controlled",
             _ => "ffprobe could not inspect the media source",
         }
         .to_owned(),
@@ -879,7 +943,10 @@ fn rpc_stream(stream: fluxd::application::probe::MediaStreamResult) -> MediaProb
 
 #[cfg(test)]
 mod tests {
-    use super::{BASE64, classify_failure, handle_method, network_args, process_error};
+    use super::{
+        BASE64, ProbeError, classify_failure, duration_runtime_error, handle_method,
+        map_probe_error, network_args, probe_runtime_error, process_error, thumbnail_runtime_error,
+    };
     use base64::Engine as _;
     use serde_json::json;
 
@@ -947,6 +1014,65 @@ mod tests {
     }
 
     #[test]
+    fn emby_sync_media_info_skips_non_playable_attachment_streams() {
+        let body = json!([{
+            "MediaSourceInfo": {
+                "Container": "mkv",
+                "RunTimeTicks": 64621120000i64,
+                "MediaStreams": [
+                    {"Type": "Video", "Index": 0, "Codec": "h264"},
+                    {"Type": "Audio", "Index": 1, "Codec": "aac"},
+                    {"Type": "Attachment", "Index": 6, "Codec": "ttf", "DisplayTitle": "Font"}
+                ]
+            },
+            "Chapters": []
+        }]);
+        let body_base64 = BASE64.encode(serde_json::to_vec(&body).expect("bundle JSON"));
+        let result = super::sync_media_info(json!({
+            "method": "POST",
+            "path": "/Items/SyncMediaInfo",
+            "query": "Path=%2Fmedia%2Fmovie.strm",
+            "hostCapabilities": ["media.info.import"],
+            "headers": {},
+            "bodyBase64": body_base64
+        }))
+        .expect("font attachments must not invalidate a valid sidecar");
+
+        assert_eq!(result["statusCode"], 200);
+        let streams = result["mediaInfoImport"]["media"]["streams"]
+            .as_array()
+            .expect("restored media streams");
+        assert_eq!(streams.len(), 2);
+        assert_eq!(streams[0]["streamIndex"], 0);
+        assert_eq!(streams[1]["streamIndex"], 1);
+    }
+
+    #[test]
+    fn emby_sync_media_info_rejects_a_bundle_without_playable_streams() {
+        let body = json!([{
+            "MediaSourceInfo": {
+                "Container": "mkv",
+                "RunTimeTicks": 120000000,
+                "MediaStreams": [{"Type": "Attachment", "Index": 0, "Codec": "ttf"}]
+            },
+            "Chapters": []
+        }]);
+        let body_base64 = BASE64.encode(serde_json::to_vec(&body).expect("bundle JSON"));
+        let error = super::sync_media_info(json!({
+            "method": "POST",
+            "path": "/Items/SyncMediaInfo",
+            "query": "Path=%2Fmedia%2Fmovie.strm",
+            "hostCapabilities": ["media.info.import"],
+            "headers": {},
+            "bodyBase64": body_base64
+        }))
+        .expect_err("a sidecar without playable streams must be rejected");
+
+        assert_eq!(error.code, "EMBY_ROUTE_INVALID_REQUEST");
+        assert!(error.message.contains("no supported"));
+    }
+
+    #[test]
     fn emby_sync_media_info_prefers_id_when_path_is_also_present() {
         let body = json!([{
             "MediaSourceInfo": {
@@ -992,6 +1118,20 @@ mod tests {
         );
         assert_eq!(forbidden.code, "MEDIA_PROBE_HTTP_403");
         assert!(!forbidden.message.contains("secret"));
+        let invalid_range = classify_failure(
+            b"https://secret.example/v?token=abc: HTTP error 416 Range Not Satisfiable: InvalidRange",
+            process_error,
+        );
+        assert_eq!(invalid_range.code, "MEDIA_PROBE_HTTP_416");
+        assert!(!invalid_range.message.contains("secret"));
+        assert_eq!(
+            classify_failure(
+                b"https://secret.example/v?token=abc: Server returned 4XX Client Error",
+                process_error,
+            )
+            .code,
+            "MEDIA_PROBE_HTTP_CLIENT_ERROR"
+        );
         assert_eq!(
             classify_failure(b"Connection refused", process_error).code,
             "MEDIA_PROBE_CONNECT_FAILED"
@@ -999,6 +1139,31 @@ mod tests {
         assert_eq!(
             classify_failure(b"something odd", process_error).code,
             "MEDIA_PROBE_PROCESS_FAILED"
+        );
+    }
+
+    #[test]
+    fn process_control_failures_are_not_classified_as_bad_media_sources() {
+        assert_eq!(probe_runtime_error().code, "MEDIA_PROBE_RUNTIME_FAILED");
+        assert_eq!(
+            duration_runtime_error().code,
+            "MEDIA_PROBE_DURATION_RUNTIME_FAILED"
+        );
+        assert_eq!(
+            thumbnail_runtime_error().code,
+            "MEDIA_THUMBNAIL_RUNTIME_FAILED"
+        );
+        assert_eq!(
+            map_probe_error(ProbeError::Io(std::io::Error::other("pipe closed"))).code,
+            "MEDIA_PROBE_RUNTIME_FAILED"
+        );
+        assert_eq!(
+            map_probe_error(ProbeError::Exit {
+                code: Some(1),
+                stderr: "Invalid data found when processing input".to_owned(),
+            })
+            .code,
+            "MEDIA_PROBE_INVALID_MEDIA"
         );
     }
 }
