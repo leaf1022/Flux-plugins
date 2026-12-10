@@ -169,6 +169,14 @@ jobs:
             --existing index.json \
             --remove-plugin-ids-json "$REMOVED_PLUGIN_IDS" \
             --output index.json
+      - name: Verify catalog assets and SHA-256 digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 scripts/verify-catalog.py \
+            --index index.json \
+            --repository "$RELEASE_REPOSITORY"
       - name: Commit catalog
         run: |
           git config user.name "github-actions[bot]"
