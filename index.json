@@ -324,7 +324,20 @@
         "emby.route",
         "media.info.import"
       ],
-      "packages": []
+      "packages": [
+        {
+          "platform": "linux",
+          "arch": "aarch64",
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.strm-media-info/org.flux.strm-media-info-0.3.2-linux-aarch64.zip",
+          "sha256": "62ae977ce511e0f485c9682934acbbd605d98ec77946feb4927f01b52cd12f71"
+        },
+        {
+          "platform": "linux",
+          "arch": "x86_64",
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.strm-media-info/org.flux.strm-media-info-0.3.2-linux-x86_64.zip",
+          "sha256": "0fb980f0458e0a1ae41f8cf745deb19d56a8f21d86b2bd3ca0814ae0c9e94c62"
+        }
+      ]
     },
     {
       "id": "org.flux.theintrodb-chapter-source",
@@ -373,7 +386,20 @@
         "metadata.externalIds",
         "metadata.trailers"
       ],
-      "packages": []
+      "packages": [
+        {
+          "platform": "linux",
+          "arch": "aarch64",
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.tmdb/org.flux.tmdb-0.1.14-linux-aarch64.zip",
+          "sha256": "5e0ec0822f28d74bc77d9b95b3cec1afdb9183081cb3768d63eda1b658d6c096"
+        },
+        {
+          "platform": "linux",
+          "arch": "x86_64",
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.tmdb/org.flux.tmdb-0.1.14-linux-x86_64.zip",
+          "sha256": "d764fd83a9a8c9308dd48c95c4872fe9530be9ad1593f028270508ea4680ff2c"
+        }
+      ]
     },
     {
       "id": "org.flux.trakt-ratings",
@@ -391,7 +417,20 @@
         "ratings.search",
         "ratings.batch"
       ],
-      "packages": []
+      "packages": [
+        {
+          "platform": "linux",
+          "arch": "aarch64",
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.trakt-ratings/org.flux.trakt-ratings-0.1.2-linux-aarch64.zip",
+          "sha256": "a49ff9acb073dddcec9cdde536cc6ec0e878bca990baea7d0c0817c234bf6cd0"
+        },
+        {
+          "platform": "linux",
+          "arch": "x86_64",
+          "url": "https://github.com/leaf1022/Flux-plugins/releases/download/org.flux.trakt-ratings/org.flux.trakt-ratings-0.1.2-linux-x86_64.zip",
+          "sha256": "fa6fef3d15a7578ffa58217756eac3524f8e3feb0664ec9ba58c7522a363a370"
+        }
+      ]
     },
     {
       "id": "org.flux.webhook",
